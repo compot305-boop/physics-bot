@@ -32,6 +32,7 @@ user_search_state = {}
 user_nav_history = {}
 user_quiz_state = {}
 
+# Защита от дублирования (блокировка на время обработки)
 user_locks = set()
 
 SEARCH_PAGE_SIZE = 5
@@ -1142,6 +1143,18 @@ def get_quiz_mode_keyboard():
         .row(Button.callback("🔙 В главное меню", "main_menu"))
     )
 
+def get_quiz_class_keyboard(mode: str):
+    return (
+        InlineKeyboard()
+        .row(Button.callback("7 класс", f"quiz_class|{mode}|7"))
+        .row(Button.callback("8 класс", f"quiz_class|{mode}|8"))
+        .row(Button.callback("9 класс", f"quiz_class|{mode}|9"))
+        .row(Button.callback("10 класс", f"quiz_class|{mode}|10"))
+        .row(Button.callback("11 класс", f"quiz_class|{mode}|11"))
+        .row(Button.callback("🌐 Все классы", f"quiz_class|{mode}|all"))
+        .row(Button.callback("🔙 Назад", "quiz_menu"))
+    )
+
 def get_quiz_question_keyboard(options: list, quiz_id: int, extra_btn=None):
     kb = InlineKeyboard()
     letters = ["А", "Б", "В", "Г"]
@@ -1234,7 +1247,7 @@ def generate_quiz_question(mode: str, used_topics: set, pool: list):
 
     correct_item = random.choice(available)
 
-    others_pool = [t for t in ALL_TOPICS
+    others_pool = [t for t in pool
                    if (t["grade"], t["topic"]) != (correct_item["grade"], correct_item["topic"])]
     random.shuffle(others_pool)
     wrong_items = others_pool[:3]
@@ -1269,112 +1282,46 @@ def generate_quiz_question(mode: str, used_topics: set, pool: list):
         "key": (correct_item["grade"], correct_item["topic"]),
     }
 
-# --- УМНОЕ ОБНОВЛЕНИЕ СООБЩЕНИЙ (БЕЗ МЕРЦАНИЯ) ---
-
-async def update_or_send(bot: Bot, chat_id: int, text: str, keyboard, store, mid_override=None):
-    """
-    Если есть старое сообщение (mid), пытается его отредактировать.
-    Если не получается — отправляет новое и удаляет старое.
-    """
-    mid = mid_override or store.get(chat_id)
-    
-    if mid:
-        try:
-            # В maxio для редактирования используется edit_message_text (или аналогичный метод)
-            # Если библиотека не поддерживает, используем fallback
-            await bot.edit_message(
-                message_id=mid,
-                text=text,
-                keyboard=keyboard
-            )
-            return mid
-        except Exception:
-            # Если редактирование не удалось (например, сообщение старое или не текст),
-            # просто продолжаем и отправим новое.
-            pass
-
-    # Отправка нового сообщения
+async def render_main(bot: Bot, chat_id: int):
     msg = await bot.send_message(
         chat_id=chat_id,
-        text=text,
-        keyboard=keyboard
+        text="Выбери класс:",
+        keyboard=get_main_keyboard()
     )
     if msg and hasattr(msg, 'mid'):
-        new_mid = msg.mid
-        if mid and mid != new_mid:
-            try:
-                await bot.delete_message(message_id=mid)
-            except Exception:
-                pass
-        store[chat_id] = new_mid
-        return new_mid
-    return None
+        user_last_main[chat_id] = msg.mid
 
-async def render_main(bot: Bot, chat_id: int, update: bool = False):
-    if update:
-        await update_or_send(
-            bot, chat_id, 
-            text="Выбери класс:",
-            keyboard=get_main_keyboard(),
-            store=user_last_main
-        )
-    else:
-        msg = await bot.send_message(
-            chat_id=chat_id,
-            text="Выбери класс:",
-            keyboard=get_main_keyboard()
-        )
-        if msg and hasattr(msg, 'mid'):
-            user_last_main[chat_id] = msg.mid
-
-async def render_topics(bot: Bot, chat_id: int, grade: str, page: int = 0, update: bool = False):
+async def render_topics(bot: Bot, chat_id: int, grade: str, page: int = 0):
     kb, page, total_pages = get_topics_keyboard(grade, page)
     text = f"Формулы по физике за {grade} класс."
     if total_pages > 1:
         text += f"\nСтраница {page + 1} из {total_pages}. Выбери тему:"
     else:
         text += " Выбери тему:"
-    
-    if update:
-        await update_or_send(
-            bot, chat_id, 
-            text=text,
-            keyboard=kb,
-            store=user_last_topics
-        )
-    else:
-        msg = await bot.send_message(
-            chat_id=chat_id,
-            text=text,
-            keyboard=kb
-        )
-        if msg and hasattr(msg, 'mid'):
-            user_last_topics[chat_id] = msg.mid
+    msg = await bot.send_message(
+        chat_id=chat_id,
+        text=text,
+        keyboard=kb
+    )
+    if msg and hasattr(msg, 'mid'):
+        user_last_topics[chat_id] = msg.mid
 
-async def render_formula(bot: Bot, chat_id: int, grade: str, topic: str, update: bool = False):
+async def render_formula(bot: Bot, chat_id: int, grade: str, topic: str):
     formula_data = FORMULAS[grade][topic]
     final_text = (
         f"📌 **{topic}** ({grade} класс)\n\n"
         f"🔹 **{formula_data['formula']}**\n\n"
         f"{formula_data['text']}"
     )
-    if update:
-        await update_or_send(
-            bot, chat_id, 
-            text=final_text,
-            keyboard=get_formula_keyboard(),
-            store=user_last_formula
-        )
-    else:
-        msg = await bot.send_message(
-            chat_id=chat_id,
-            text=final_text,
-            keyboard=get_formula_keyboard()
-        )
-        if msg and hasattr(msg, 'mid'):
-            user_last_formula[chat_id] = msg.mid
+    msg = await bot.send_message(
+        chat_id=chat_id,
+        text=final_text,
+        keyboard=get_formula_keyboard()
+    )
+    if msg and hasattr(msg, 'mid'):
+        user_last_formula[chat_id] = msg.mid
 
-async def render_quiz_question(bot: Bot, chat_id: int, update: bool = False):
+async def render_quiz_question(bot: Bot, chat_id: int):
     state = user_quiz_state.get(chat_id)
     if not state:
         return
@@ -1409,32 +1356,23 @@ async def render_quiz_question(bot: Bot, chat_id: int, update: bool = False):
         header += f"  |  ⏱ {time_left} сек"
 
     text = f"{header}\n\n{state['question']}"
+
     extra_btn = Button.callback("❌ Завершить", "quiz_finish")
     kb = get_quiz_question_keyboard(state["options"], quiz_id, extra_btn)
 
-    if update:
-        await update_or_send(
-            bot, chat_id, 
-            text=text,
-            keyboard=kb,
-            store=user_last_quiz
-        )
-    else:
-        msg = await bot.send_message(
-            chat_id=chat_id,
-            text=text,
-            keyboard=kb
-        )
-        if msg and hasattr(msg, 'mid'):
-            user_last_quiz[chat_id] = msg.mid
-
-
-# --- ХЭНДЛЕРЫ ---
+    msg = await bot.send_message(
+        chat_id=chat_id,
+        text=text,
+        keyboard=kb
+    )
+    if msg and hasattr(msg, 'mid'):
+        user_last_quiz[chat_id] = msg.mid
 
 @app.bot_started()
 async def bot_started_handler(update: Update, bot: Bot):
     chat_id = update.chat_id
     await clear_all_previous(bot, chat_id)
+
     user_nav_history[chat_id] = [{"type": "main"}]
     user_quiz_state.pop(chat_id, None)
 
@@ -1452,6 +1390,7 @@ async def bot_started_handler(update: Update, bot: Bot):
 async def start_handler(message: Message, bot: Bot):
     chat_id = message.recipient.chat_id
     await clear_all_previous(bot, chat_id)
+
     user_nav_history[chat_id] = [{"type": "main"}]
     user_quiz_state.pop(chat_id, None)
 
@@ -1468,9 +1407,11 @@ async def start_handler(message: Message, bot: Bot):
 async def text_search_handler(message: Message, bot: Bot):
     if message.text and message.text.startswith("/"):
         return
+
     query = message.text.strip()
     if not query:
         return
+
     chat_id = message.recipient.chat_id
 
     if chat_id in user_quiz_state:
@@ -1478,6 +1419,7 @@ async def text_search_handler(message: Message, bot: Bot):
         return
 
     await clear_all_previous(bot, chat_id)
+
     results = search_formulas(query)
 
     if not results:
@@ -1492,6 +1434,7 @@ async def text_search_handler(message: Message, bot: Bot):
         header = f"🔍 Результаты поиска по запросу «{message.text}»:"
 
     await message.answer(header)
+
     kb, page, total_pages = get_search_results_keyboard(results, page=0)
 
     search_msg = await message.answer(
@@ -1526,25 +1469,55 @@ async def callback_handler(query: Callback, bot: Bot):
 
     try:
         # ================= КВИЗ =================
+
         if payload == "quiz_menu":
+            await clear_all_previous(bot, chat_id)
             user_quiz_state.pop(chat_id, None)
-            await update_or_send(
-                bot, chat_id,
+
+            msg = await bot.send_message(
+                chat_id=chat_id,
                 text="🧠 **Проверь себя**\n\n"
                      "Выбери режим:\n"
                      "• **📐 Угадай формулу** — показывается формула, нужно выбрать тему;\n"
                      "• **📖 Угадай определение** — показывается определение, нужно выбрать тему;\n"
                      "• **⏱ На время** — 60 секунд, отвечай на сколько успеешь;\n"
                      "• **🏃 Марафон** — отвечай без остановки до первой ошибки.",
-                keyboard=get_quiz_mode_keyboard(),
-                store=user_last_quiz
+                keyboard=get_quiz_mode_keyboard()
             )
+            if msg and hasattr(msg, 'mid'):
+                user_last_quiz[chat_id] = msg.mid
             await query.answer(notification="Меню квиза")
             return
 
         if payload.startswith("quiz_start|"):
             mode = payload.split("|")[1]
-            pool = list(ALL_TOPICS)
+            await clear_all_previous(bot, chat_id)
+            
+            msg = await bot.send_message(
+                chat_id=chat_id,
+                text="🎓 **Выбери уровень сложности:**",
+                keyboard=get_quiz_class_keyboard(mode)
+            )
+            if msg and hasattr(msg, 'mid'):
+                user_last_quiz[chat_id] = msg.mid
+            await query.answer(notification="Выбор класса")
+            return
+
+        if payload.startswith("quiz_class|"):
+            parts = payload.split("|")
+            if len(parts) != 3:
+                await query.answer(notification="Ошибка")
+                return
+            _, mode, grade = parts
+            
+            await clear_all_previous(bot, chat_id)
+
+            # Формируем пул вопросов
+            if grade == "all":
+                pool = list(ALL_TOPICS)
+            else:
+                pool = [t for t in ALL_TOPICS if t["grade"] == grade]
+
             used = set()
             q = generate_quiz_question(mode, used, pool)
             if not q:
@@ -1556,11 +1529,15 @@ async def callback_handler(query: Callback, bot: Bot):
             q["score"] = 0
             q["total"] = 0
             q["used"] = used
+            q["pool"] = pool # Сохраняем пул для следующих вопросов
+            q["grade"] = grade # Запоминаем выбранный класс
+
             if mode == "time":
                 q["time_end"] = time.time() + 60
 
             user_quiz_state[chat_id] = q
-            await render_quiz_question(bot, chat_id, update=True)
+
+            await render_quiz_question(bot, chat_id)
             await query.answer(notification="Поехали!")
             return
 
@@ -1579,10 +1556,28 @@ async def callback_handler(query: Callback, bot: Bot):
 
             state = user_quiz_state.get(chat_id)
             if not state or state.get("quiz_id") != quiz_id:
-                await query.answer(notification="Вопрос устарел.")
+                await query.answer(notification="Вопрос устарел. Начни заново.")
                 return
 
             mode = state.get("mode")
+            if mode == "time" and time.time() > state.get("time_end", 0):
+                user_quiz_state.pop(chat_id, None)
+                old_mid = user_last_quiz.pop(chat_id, None)
+                if old_mid:
+                    try:
+                        await bot.delete_message(message_id=old_mid)
+                    except Exception:
+                        pass
+                msg = await bot.send_message(
+                    chat_id=chat_id,
+                    text=f"⏱ **Время вышло!**\n\n"
+                         f"Правильных ответов: **{state['score']} из {state['total']}**",
+                    keyboard=get_quiz_result_keyboard(False, finished=True)
+                )
+                if msg and hasattr(msg, 'mid'):
+                    user_last_quiz[chat_id] = msg.mid
+                return
+
             correct_idx = state["correct"]
             is_correct = (chosen_idx == correct_idx)
             state["total"] += 1
@@ -1591,15 +1586,23 @@ async def callback_handler(query: Callback, bot: Bot):
 
             if mode == "marathon" and not is_correct:
                 user_quiz_state.pop(chat_id, None)
-                await update_or_send(
-                    bot, chat_id,
+                old_mid = user_last_quiz.pop(chat_id, None)
+                if old_mid:
+                    try:
+                        await bot.delete_message(message_id=old_mid)
+                    except Exception:
+                        pass
+
+                msg = await bot.send_message(
+                    chat_id=chat_id,
                     text=f"💥 **Марафон завершён!**\n\n"
                          f"Правильных ответов подряд: **{state['total'] - 1}**\n\n"
                          f"Первая ошибка на вопросе {state['total']}.\n"
                          f"Попробуй ещё раз, чтобы пройти дальше!",
-                    keyboard=get_quiz_result_keyboard(False, finished=True),
-                    store=user_last_quiz
+                    keyboard=get_quiz_result_keyboard(False, finished=True)
                 )
+                if msg and hasattr(msg, 'mid'):
+                    user_last_quiz[chat_id] = msg.mid
                 await query.answer(notification="Марафон завершён")
                 return
 
@@ -1623,12 +1626,23 @@ async def callback_handler(query: Callback, bot: Bot):
                     f"Счёт: {state['score']}/{state['total']}"
                 )
 
-            await update_or_send(
-                bot, chat_id,
+            old_mid = user_last_quiz.pop(chat_id, None)
+            if old_mid:
+                try:
+                    await bot.delete_message(message_id=old_mid)
+                except Exception:
+                    pass
+
+            kb = get_quiz_result_keyboard(is_correct, finished=False, mode=mode)
+
+            msg = await bot.send_message(
+                chat_id=chat_id,
                 text=result_text,
-                keyboard=get_quiz_result_keyboard(is_correct, finished=False, mode=mode),
-                store=user_last_quiz
+                keyboard=kb
             )
+            if msg and hasattr(msg, 'mid'):
+                user_last_quiz[chat_id] = msg.mid
+
             await query.answer(notification="Ответ принят")
             return
 
@@ -1640,18 +1654,25 @@ async def callback_handler(query: Callback, bot: Bot):
 
             mode = state.get("mode")
             used = state.get("used", set())
-            pool = list(ALL_TOPICS)
-            q = generate_quiz_question(mode, used, pool)
+            pool = state.get("pool", list(ALL_TOPICS)) # Берем сохраненный пул
 
+            q = generate_quiz_question(mode, used, pool)
             if not q:
                 user_quiz_state.pop(chat_id, None)
-                await update_or_send(
-                    bot, chat_id,
+                old_mid = user_last_quiz.pop(chat_id, None)
+                if old_mid:
+                    try:
+                        await bot.delete_message(message_id=old_mid)
+                    except Exception:
+                        pass
+                msg = await bot.send_message(
+                    chat_id=chat_id,
                     text=f"🎉 **Все вопросы пройдены!**\n\n"
                          f"Правильных ответов: **{state['score']} из {state['total']}**",
-                    keyboard=get_quiz_result_keyboard(False, finished=True),
-                    store=user_last_quiz
+                    keyboard=get_quiz_result_keyboard(False, finished=True)
                 )
+                if msg and hasattr(msg, 'mid'):
+                    user_last_quiz[chat_id] = msg.mid
                 return
 
             used.add(q["key"])
@@ -1659,16 +1680,34 @@ async def callback_handler(query: Callback, bot: Bot):
             q["score"] = state["score"]
             q["total"] = state["total"]
             q["used"] = used
+            q["pool"] = pool
+            q["grade"] = state.get("grade")
+            
             if mode == "time":
                 q["time_end"] = state.get("time_end", time.time() + 60)
 
             user_quiz_state[chat_id] = q
-            await render_quiz_question(bot, chat_id, update=True)
+
+            old_mid = user_last_quiz.pop(chat_id, None)
+            if old_mid:
+                try:
+                    await bot.delete_message(message_id=old_mid)
+                except Exception:
+                    pass
+
+            await render_quiz_question(bot, chat_id)
             await query.answer(notification="Следующий вопрос")
             return
 
         if payload == "quiz_finish":
             state = user_quiz_state.pop(chat_id, None)
+            old_mid = user_last_quiz.pop(chat_id, None)
+            if old_mid:
+                try:
+                    await bot.delete_message(message_id=old_mid)
+                except Exception:
+                    pass
+
             if state:
                 text = (
                     f"🏁 **Квиз завершён!**\n\n"
@@ -1677,36 +1716,42 @@ async def callback_handler(query: Callback, bot: Bot):
             else:
                 text = "Квиз завершён."
 
-            await update_or_send(
-                bot, chat_id,
+            msg = await bot.send_message(
+                chat_id=chat_id,
                 text=text,
-                keyboard=get_quiz_result_keyboard(False, finished=True),
-                store=user_last_quiz
+                keyboard=get_quiz_result_keyboard(False, finished=True)
             )
+            if msg and hasattr(msg, 'mid'):
+                user_last_quiz[chat_id] = msg.mid
             await query.answer(notification="Квиз завершён")
             return
 
         # ================= НАВИГАЦИЯ =================
+
         if payload == "main_menu":
-            await render_main(bot, chat_id, update=True)
+            await clear_all_previous(bot, chat_id)
+            await render_main(bot, chat_id)
             await query.answer(notification="Главное меню")
             return
 
         if payload == "search_menu":
-            await update_or_send(
-                bot, chat_id,
+            await clear_all_previous(bot, chat_id)
+            msg = await bot.send_message(
+                chat_id=chat_id,
                 text="🔍 **Поиск по формулам**\n\n"
                      "Просто напиши мне название темы или ключевое слово — я найду подходящие формулы.\n\n"
                      "Например: «скорость», «закон Ома», «энергия», «фотоэффект».",
-                keyboard=get_formula_keyboard(),
-                store=user_last_search
+                keyboard=get_formula_keyboard()
             )
+            if msg and hasattr(msg, 'mid'):
+                user_last_search[chat_id] = msg.mid
             await query.answer(notification="Поиск")
             return
 
         if payload.startswith("class_"):
             grade = payload.split("_", 1)[1]
-            await render_topics(bot, chat_id, grade, page=0, update=True)
+            await clear_all_previous(bot, chat_id)
+            await render_topics(bot, chat_id, grade, page=0)
             await query.answer(notification=f"Класс {grade}")
             return
 
@@ -1721,8 +1766,8 @@ async def callback_handler(query: Callback, bot: Bot):
             except ValueError:
                 await query.answer(notification="Ошибка")
                 return
-            
-            await render_topics(bot, chat_id, grade, page=page, update=True)
+            await clear_all_previous(bot, chat_id)
+            await render_topics(bot, chat_id, grade, page=page)
             await query.answer(notification="Страница")
             return
 
@@ -1733,11 +1778,13 @@ async def callback_handler(query: Callback, bot: Bot):
                 await query.answer(notification="Тема не найдена")
                 return
             grade, topic = data
-            await render_formula(bot, chat_id, grade, topic, update=True)
+            await clear_all_previous(bot, chat_id)
+            await render_formula(bot, chat_id, grade, topic)
             await query.answer(notification="Формула открыта")
             return
 
         if payload == "back":
+            await clear_all_previous(bot, chat_id)
             history = user_nav_history.get(chat_id, [])
             if len(history) >= 2:
                 prev = history[-2]
@@ -1746,15 +1793,16 @@ async def callback_handler(query: Callback, bot: Bot):
                     page = prev.get("page", 0)
                     if results:
                         kb, page, total_pages = get_search_results_keyboard(results, page)
-                        await update_or_send(
-                            bot, chat_id,
+                        msg = await bot.send_message(
+                            chat_id=chat_id,
                             text="🔍 Результаты поиска:",
-                            keyboard=kb,
-                            store=user_last_search
+                            keyboard=kb
                         )
+                        if msg and hasattr(msg, 'mid'):
+                            user_last_search[chat_id] = msg.mid
                         await query.answer(notification="Назад")
                         return
-            await render_main(bot, chat_id, update=True)
+            await render_main(bot, chat_id)
             await query.answer(notification="Назад")
             return
 
@@ -1770,14 +1818,15 @@ async def callback_handler(query: Callback, bot: Bot):
                 return
             results = state.get("results", [])
             kb, page, total_pages = get_search_results_keyboard(results, page)
-            
-            await update_or_send(
-                bot, chat_id,
+            await clear_all_previous(bot, chat_id)
+            msg = await bot.send_message(
+                chat_id=chat_id,
                 text=f"🔍 Страница {page + 1} из {total_pages}:",
-                keyboard=kb,
-                store=user_last_search
+                keyboard=kb
             )
-            state["page"] = page
+            if msg and hasattr(msg, 'mid'):
+                user_last_search[chat_id] = msg.mid
+                state["page"] = page
             await query.answer(notification="Страница поиска")
             return
 
