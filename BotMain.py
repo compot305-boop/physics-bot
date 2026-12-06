@@ -32,7 +32,7 @@ user_search_state = {}
 user_nav_history = {}
 user_quiz_state = {}
 
-# Защита от дублирования (блокировка на время обработки)
+# Блокировка для предотвращения спама при быстрых кликах
 user_locks = set()
 
 SEARCH_PAGE_SIZE = 5
