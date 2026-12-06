@@ -9,11 +9,19 @@ from maxio import MaxBot, Message, Callback, Command, InlineKeyboard, Bot, Updat
 from maxio.keyboards import Button
 
 # --- БЕЗОПАСНЫЙ ЗАПУСК ТОКЕНА ---
+# На Render токен берется из Environment -> BOT_TOKEN
+# Локально на ПК он берется из файла .env (библиотека python-dotenv)
+try:
+    from dotenv import load_dotenv
+    load_dotenv()
+except ImportError:
+    pass
+
 BOT_TOKEN = os.environ.get("BOT_TOKEN")
 
 if not BOT_TOKEN:
     print("ВНИМАНИЕ: Переменная окружения BOT_TOKEN не задана!")
-    print("Задайте её в настройках Render (Environment) или локально в системе.")
+    print("Задайте её в настройках Render (Environment) или локально в файле .env")
 
 app = MaxBot(token=BOT_TOKEN)
 
@@ -931,7 +939,6 @@ FORMULAS = {
                     "• **c** — скорость света.\n\n"
                     "При v = 0 формула даёт энергию покоя E₀ = mc². Кинетическая энергия: E к = E - E₀. При v ≪ c формула переходит в классическую E к ≈ mv²/2. При v → c полная энергия стремится к бесконечности — ещё одна причина невозможности достичь скорости света."
         },
-        # --- НОВЫЕ ТЕМЫ 11 КЛАССА ---
         "Строение атомного ядра (символ)": {
             "formula": "ᴬᶻX",
             "text": "**Символ атомного ядра** — обозначение ядра химического элемента.\n\n"
@@ -1141,11 +1148,9 @@ def get_quiz_question_keyboard(options: list, quiz_id: int, extra_btn=None):
     kb = InlineKeyboard()
     letters = ["А", "Б", "В", "Г"]
     for i, opt in enumerate(options):
-        # ИСПРАВЛЕНИЕ ПРОБЕЛОВ: обрезаем по последнему пробелу, если текст длинный
-        if len(opt) > 40:
-            trimmed = opt[:37].rsplit(' ', 1)[0]
-            if len(trimmed) < 20: # если пробела нет или он слишком близко
-                trimmed = opt[:37]
+        # Обрезаем по последнему пробелу, чтобы не резать слова
+        if len(opt) > 35:
+            trimmed = opt[:35].rsplit(' ', 1)[0]
             text = trimmed + "..."
         else:
             text = opt
@@ -1211,17 +1216,19 @@ def _censor_topic(text: str, topic: str) -> str:
     topic_words = [w for w in re.split(r"\s+", topic_clean) if len(w) > 3]
     stems = [_stem_word(w) for w in topic_words]
 
-    tokens = re.findall(r"[А-Яа-яЁёA-Za-z\-]+|[^\sА-Яа-яЁёA-Za-z]+", clean)
+    # Ищем слова и знаки препинания, сохраняя пробелы
+    tokens = re.findall(r"[А-Яа-яЁёA-Za-z\-]+|[^\sА-Яа-яЁёA-Za-z]+|\s+", clean)
     result = []
     for tok in tokens:
         if re.match(r"[А-Яа-яЁёA-Za-z\-]+", tok):
             tok_stem = _stem_word(tok.lower())
             if tok_stem in stems:
-                result.append("…")
+                result.append("……")
                 continue
         result.append(tok)
+    
     censored = "".join(result)
-    censored = re.sub(r"\s+", " ", censored).strip()
+    censored = re.sub(r"[ \t]+", " ", censored).strip()
     return censored
 
 def generate_quiz_question(mode: str, used_topics: set, pool: list):
@@ -1464,7 +1471,7 @@ async def callback_handler(query: Callback, bot: Bot):
         )
         if msg and hasattr(msg, 'mid'):
             user_last_quiz[chat_id] = msg.mid
-        await query.answer()
+        await query.answer(notification="Меню квиза")
         return
 
     if payload.startswith("quiz_start|"):
@@ -1596,7 +1603,7 @@ async def callback_handler(query: Callback, bot: Bot):
         if msg and hasattr(msg, 'mid'):
             user_last_quiz[chat_id] = msg.mid
 
-        await query.answer()
+        await query.answer(notification="Ответ принят")
         return
 
     if payload == "quiz_next":
@@ -1646,7 +1653,7 @@ async def callback_handler(query: Callback, bot: Bot):
                 pass
 
         await render_quiz_question(bot, chat_id)
-        await query.answer()
+        await query.answer(notification="Следующий вопрос")
         return
 
     if payload == "quiz_finish":
@@ -1673,7 +1680,7 @@ async def callback_handler(query: Callback, bot: Bot):
         )
         if msg and hasattr(msg, 'mid'):
             user_last_quiz[chat_id] = msg.mid
-        await query.answer()
+        await query.answer(notification="Квиз завершён")
         return
 
     # ================= НАВИГАЦИЯ =================
@@ -1681,7 +1688,7 @@ async def callback_handler(query: Callback, bot: Bot):
     if payload == "main_menu":
         await clear_all_previous(bot, chat_id)
         await render_main(bot, chat_id)
-        await query.answer()
+        await query.answer(notification="Главное меню")
         return
 
     if payload == "search_menu":
@@ -1695,14 +1702,14 @@ async def callback_handler(query: Callback, bot: Bot):
         )
         if msg and hasattr(msg, 'mid'):
             user_last_search[chat_id] = msg.mid
-        await query.answer()
+        await query.answer(notification="Поиск")
         return
 
     if payload.startswith("class_"):
         grade = payload.split("_", 1)[1]
         await clear_all_previous(bot, chat_id)
         await render_topics(bot, chat_id, grade, page=0)
-        await query.answer()
+        await query.answer(notification=f"Класс {grade}")
         return
 
     if payload.startswith("topics_page|"):
@@ -1718,7 +1725,7 @@ async def callback_handler(query: Callback, bot: Bot):
             return
         await clear_all_previous(bot, chat_id)
         await render_topics(bot, chat_id, grade, page=page)
-        await query.answer()
+        await query.answer(notification="Страница")
         return
 
     if payload.startswith("topic|"):
@@ -1730,7 +1737,7 @@ async def callback_handler(query: Callback, bot: Bot):
         grade, topic = data
         await clear_all_previous(bot, chat_id)
         await render_formula(bot, chat_id, grade, topic)
-        await query.answer()
+        await query.answer(notification="Формула открыта")
         return
 
     if payload == "back":
@@ -1750,10 +1757,10 @@ async def callback_handler(query: Callback, bot: Bot):
                     )
                     if msg and hasattr(msg, 'mid'):
                         user_last_search[chat_id] = msg.mid
-                    await query.answer()
+                    await query.answer(notification="Назад")
                     return
         await render_main(bot, chat_id)
-        await query.answer()
+        await query.answer(notification="Назад")
         return
 
     if payload.startswith("search_page|"):
@@ -1777,7 +1784,7 @@ async def callback_handler(query: Callback, bot: Bot):
         if msg and hasattr(msg, 'mid'):
             user_last_search[chat_id] = msg.mid
             state["page"] = page
-        await query.answer()
+        await query.answer(notification="Страница поиска")
         return
 
     await query.answer(notification="Неизвестная команда")
